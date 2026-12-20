@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabAgenda – demonstração</title>
+<meta name="claude:search" content="Demonstração web do LabAgenda, um sistema de agendamento de laboratórios de informática. A pessoa cadastra laboratórios, faz reservas, vê conflitos de horário, cancela reservas e confere as horas reservadas por laboratório. Parecido com um agendador de salas ou um calendário de reservas.">
+<style>
+  :root{--azul:#1F4E79;--cinza:#f2f4f7;--texto:#1d2530;--ok:#2e7d32;--erro:#b3261e}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Arial,Helvetica,sans-serif;color:var(--texto);background:#fff;line-height:1.4}
+  header{background:var(--azul);color:#fff;padding:18px 24px}
+  header h1{margin:0;font-size:22px}
+  header p{margin:4px 0 0;font-size:14px;opacity:.9}
+  main{max-width:980px;margin:0 auto;padding:16px 20px 40px}
+  section{background:var(--cinza);border-radius:8px;padding:16px;margin:16px 0}
+  h2{margin:0 0 12px;font-size:17px;color:var(--azul)}
+  form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+  label{display:flex;flex-direction:column;font-size:12px;gap:3px;min-width:140px;flex:1}
+  input,select{padding:7px 8px;border:1px solid #b9c2cf;border-radius:4px;font-size:14px}
+  button{background:var(--azul);color:#fff;border:0;border-radius:4px;padding:8px 14px;font-size:14px;cursor:pointer}
+  button.sec{background:#fff;color:var(--azul);border:1px solid var(--azul)}
+  button.perigo{background:#fff;color:var(--erro);border:1px solid var(--erro);padding:4px 8px;font-size:12px}
+  table{width:100%;border-collapse:collapse;background:#fff;border-radius:6px;overflow:hidden;font-size:14px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #e3e7ee}
+  th{background:#e8eef6;font-size:13px}
+  .msg{min-height:22px;margin:10px 0 0;font-size:14px;font-weight:bold}
+  .msg.ok{color:var(--ok)} .msg.erro{color:var(--erro)}
+  .barra{background:#e3e7ee;border-radius:4px;height:16px;overflow:hidden;min-width:200px}
+  .barra span{display:block;height:100%;background:var(--azul)}
+  .cancelada{color:#8a94a3;text-decoration:line-through}
+  .acoes{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .vazio{color:#687383;font-size:14px;padding:8px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>LabAgenda</h1>
+  <p>Agendamento de laboratórios de informática. Conflitos de horário são bloqueados no mesmo laboratório.</p>
+</header>
+<main>
+
+<section>
+  <h2>1. Laboratórios</h2>
+  <form id="f-lab">
+    <label>Nome<input id="lab-nome" required placeholder="ex.: Lab 4"></label>
+    <label>Capacidade<input id="lab-cap" type="number" min="1" required value="25"></label>
+    <button type="submit">Cadastrar</button>
+  </form>
+  <p class="vazio" id="labs-lista"></p>
+</section>
+
+<section>
+  <h2>2. Nova reserva</h2>
+  <form id="f-res">
+    <label>Laboratório<select id="res-lab"></select></label>
+    <label>Responsável<input id="res-resp" required placeholder="Nome"></label>
+    <label>Disciplina<input id="res-disc" required placeholder="ex.: Prog I"></label>
+    <label>Início<input id="res-ini" type="datetime-local" required></label>
+    <label>Fim<input id="res-fim" type="datetime-local" required></label>
+    <button type="submit">Reservar</button>
+  </form>
+  <div class="msg" id="msg" role="status"></div>
+</section>
+
+<section>
+  <h2>3. Reservas</h2>
+  <table>
+    <thead><tr><th>#</th><th>Laboratório</th><th>Responsável</th><th>Disciplina</th><th>Início</th><th>Fim</th><th></th></tr></thead>
+    <tbody id="tbl-res"></tbody>
+  </table>
+  <div class="acoes">
+    <button class="sec" id="btn-cenario" type="button">Carregar cenário de uso (8 pedidos)</button>
+    <button class="sec" id="btn-limpar" type="button">Limpar tudo</button>
+  </div>
+</section>
+
+<section>
+  <h2>4. Horas reservadas por laboratório</h2>
+  <table>
+    <thead><tr><th>Laboratório</th><th>Horas</th><th style="width:50%"></th></tr></thead>
+    <tbody id="tbl-horas"></tbody>
+  </table>
+</section>
+
+</main>
+<script>
+const FMT = { iso: s => s.replace("T", " "), date: s => new Date(s.replace(" ", "T")) };
+let state = { labs: [], reservas: [], proximoId: 1 };
+
+function salvar() { window.claude?.hot?.snapshot(() => state); }
+function mostrar(texto, tipo) {
+  const m = document.getElementById("msg");
+  m.textContent = texto; m.className = "msg " + (tipo || "");
+}
+
+function conflito(lab, ini, fim) {
+  return state.reservas.some(r => r.lab === lab && !r.cancelada && r.ini < fim && r.fim > ini);
+}
+
+function reservar(lab, resp, disc, ini, fim) {
+  if (!state.labs.includes(lab)) return "Laboratório não cadastrado";
+  if (!ini || !fim) return "Informe início e fim";
+  if (FMT.date(fim) <= FMT.date(ini)) return "O fim deve ser posterior ao início";
+  if (conflito(lab, ini, fim)) return "Já existe reserva nesse horário";
+  state.reservas.push({ id: state.proximoId++, lab, resp, disc, ini, fim, cancelada: false });
+  return null;
+}
+
+function cancelar(id) {
+  const r = state.reservas.find(x => x.id === id);
+  if (r && !r.cancelada) { r.cancelada = true; return true; }
+  return false;
+}
+
+function horasPorLab() {
+  const t = {};
+  state.reservas.filter(r => !r.cancelada).forEach(r => {
+    const h = (FMT.date(r.fim) - FMT.date(r.ini)) / 3600000;
+    t[r.lab] = (t[r.lab] || 0) + h;
+  });
+  return t;
+}
+
+function render() {
+  const sel = document.getElementById("res-lab");
+  const atual = sel.value;
+  sel.innerHTML = state.labs.map(l => `<option>${l}</option>`).join("");
+  if (state.labs.includes(atual)) sel.value = atual;
+  document.getElementById("labs-lista").textContent =
+    state.labs.length ? "Cadastrados: " + state.labs.join(", ") : "Nenhum laboratório cadastrado ainda.";
+
+  const tb = document.getElementById("tbl-res");
+  tb.innerHTML = state.reservas.length ? state.reservas.map(r => `
+    <tr class="${r.cancelada ? "cancelada" : ""}">
+      <td>${r.id}</td><td>${r.lab}</td><td>${r.resp}</td><td>${r.disc}</td>
+      <td>${FMT.iso(r.ini).replace(" ", " ")}</td><td>${FMT.iso(r.fim)}</td>
+      <td>${r.cancelada ? "cancelada" : `<button class="perigo" data-id="${r.id}">Cancelar</button>`}</td>
+    </tr>`).join("") : `<tr><td colspan="7" class="vazio">Nenhuma reserva.</td></tr>`;
+
+  const horas = horasPorLab();
+  const max = Math.max(1, ...Object.values(horas));
+  document.getElementById("tbl-horas").innerHTML = state.labs.map(l => {
+    const h = horas[l] || 0;
+    return `<tr><td>${l}</td><td>${h.toFixed(1).replace(".", ",")} h</td>
+      <td><div class="barra"><span style="width:${(h / max * 100).toFixed(0)}%"></span></div></td></tr>`;
+  }).join("");
+}
+
+document.getElementById("f-lab").addEventListener("submit", e => {
+  e.preventDefault();
+  const nome = document.getElementById("lab-nome").value.trim();
+  const cap = Number(document.getElementById("lab-cap").value);
+  if (state.labs.includes(nome)) return mostrar("Laboratório já cadastrado", "erro");
+  if (!nome || cap < 1) return mostrar("Nome e capacidade são obrigatórios", "erro");
+  state.labs.push(nome);
+  e.target.reset(); document.getElementById("lab-cap").value = 25;
+  mostrar(`Laboratório "${nome}" cadastrado`, "ok");
+  render(); salvar();
+});
+
+document.getElementById("f-res").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = id => document.getElementById(id).value.trim();
+  const ini = v("res-ini") ? FMT.iso(v("res-ini")) : "";
+  const fim = v("res-fim") ? FMT.iso(v("res-fim")) : "";
+  const erro = reservar(v("res-lab"), v("res-resp"), v("res-disc"), ini, fim);
+  if (erro) return mostrar(erro, "erro");
+  mostrar("Reserva confirmada", "ok");
+  e.target.reset(); render(); salvar();
+});
+
+document.getElementById("tbl-res").addEventListener("click", e => {
+  const b = e.target.closest("button[data-id]");
+  if (!b) return;
+  if (cancelar(Number(b.dataset.id))) { mostrar("Reserva cancelada: horário liberado", "ok"); render(); salvar(); }
+});
+
+document.getElementById("btn-cenario").addEventListener("click", () => {
+  const labs = ["Lab 1", "Lab 2", "Lab 3"];
+  labs.forEach(l => { if (!state.labs.includes(l)) state.labs.push(l); });
+  const pedidos = [
+    ["Lab 1", "Ana", "Prog I", "2026-03-02 08:00", "2026-03-02 10:00"],
+    ["Lab 1", "Bruno", "Prog II", "2026-03-02 09:00", "2026-03-02 11:00"],
+    ["Lab 1", "Carla", "Dados", "2026-03-03 14:00", "2026-03-03 16:00"],
+    ["Lab 2", "Diego", "Redes", "2026-03-02 08:00", "2026-03-02 12:00"],
+    ["Lab 2", "Elisa", "Prog I", "2026-03-04 10:00", "2026-03-04 11:30"],
+    ["Lab 3", "Fabio", "Web", "2026-03-05 19:00", "2026-03-05 22:00"],
+    ["Lab 3", "Gisele", "Dados", "2026-03-05 13:00", "2026-03-05 15:00"],
+    ["Lab 1", "Hugo", "Redes", "2026-03-06 08:00", "2026-03-06 09:00"],
+  ];
+  let aceitos = 0, recusados = 0;
+  pedidos.forEach(p => { if (reservar(...p)) recusados++; else aceitos++; });
+  mostrar(`Cenário carregado: ${aceitos} aceitas e ${recusados} recusada por conflito`, "ok");
+  render(); salvar();
+});
+
+document.getElementById("btn-limpar").addEventListener("click", () => {
+  state = { labs: [], reservas: [], proximoId: 1 };
+  mostrar("Dados apagados", "ok"); render(); salvar();
+});
+
+function start(d) {
+  if (d && Array.isArray(d.labs)) state = d;
+  render();
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
